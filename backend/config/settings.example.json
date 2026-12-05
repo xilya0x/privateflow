@@ -1,0 +1,22 @@
+{
+  "rpc": {
+    "ethereum": "https://ethereum-rpc.publicnode.com",
+    "arbitrum": "https://arbitrum-one-rpc.publicnode.com",
+    "optimism": "https://optimism-rpc.publicnode.com",
+    "base": "https://base-rpc.publicnode.com",
+    "solana": "https://solana-rpc.publicnode.com",
+    "sepolia": "https://ethereum-sepolia-rpc.publicnode.com",
+    "base_sepolia": "https://base-sepolia-rpc.publicnode.com",
+    "arbitrum_sepolia": "https://arbitrum-sepolia-rpc.publicnode.com",
+    "optimism_sepolia": "https://optimism-sepolia-rpc.publicnode.com"
+  },
+  "rpc_fallbacks": {
+    "ethereum": ["https://eth.llamarpc.com"],
+    "sepolia": ["https://rpc.sepolia.org", "https://1rpc.io/sepolia"],
+    "base_sepolia": ["https://sepolia.base.org"],
+    "arbitrum_sepolia": ["https://sepolia-rollup.arbitrum.io/rpc"],
+    "optimism_sepolia": ["https://sepolia.optimism.io"]
+  },
+  "broadcast_enabled": false,
+  "network": "testnet"
+}
