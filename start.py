@@ -43,6 +43,7 @@ def ensure_venv() -> Path:
 def ensure_deps(py: Path) -> None:
     marker = VENV / ".deps_ok"
     if marker.exists():
+        # still verify critical import
         r = subprocess.run([str(py), "-c", "import fastapi,uvicorn,web3,eth_account,httpx"], capture_output=True)
         if r.returncode == 0:
             return
@@ -73,10 +74,11 @@ def main() -> None:
 
     print("")
     print("  PrivateFlow is starting")
-    print("  Open \u2192 http://127.0.0.1:8787")
-    print("  Stop  \u2192 Ctrl+C")
+    print("  Open → http://127.0.0.1:8787")
+    print("  Stop  → Ctrl+C")
     print("")
 
+    # Run uvicorn with the venv interpreter (no system pip)
     os.chdir(BACKEND)
     cmd = [
         str(py), "-m", "uvicorn", "main:app",

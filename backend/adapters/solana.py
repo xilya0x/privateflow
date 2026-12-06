@@ -38,6 +38,7 @@ class SolanaAdapter:
 
     def prepare_native_transfer(self, from_key: str, to: str, amount_native: float) -> dict:
         lamports = int(amount_native * 1_000_000_000)
+        # Leave a small fee buffer note; actual fee ~5000 lamports
         return {
             "family": self.family,
             "chain": "solana",

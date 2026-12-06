@@ -71,6 +71,7 @@ class MoneroAdapter:
             address=addr,
             private_key=seed_hex,
             family=self.family,
+            # Full Monero spend needs wallet-RPC / proper Cryptonote derivation.
             spendable=False,
             meta={
                 "chain": "monero",
@@ -109,6 +110,7 @@ def build_adapters(settings: Dict[str, Any]):
             return sol
         if c in specialized:
             return specialized[c]
+        # fallback generic non-spendable
         return specialized.get("monero") or BitcoinAdapter()
 
     return get_adapter, evm, sol

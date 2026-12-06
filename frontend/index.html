@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PrivateFlow</title>
+<style>
+  :root {
+    --bg: #0a0a0c; --card: #121216; --border: #26262e;
+    --text: #f0f0f3; --muted: #8b8b97; --accent: #a78bfa;
+    --ok: #34d399; --warn: #fbbf24; --danger: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh; line-height: 1.45;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 1.25rem; font-weight: 650; }
+  .sub { color: var(--muted); font-size: 0.82rem; margin: 4px 0 18px; }
+  label { display: block; font-size: 0.72rem; color: var(--muted); margin-bottom: 5px; font-weight: 500; }
+  select, input {
+    width: 100%; background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 11px 12px; color: var(--text); font-size: 0.9rem; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--accent); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .field { margin-bottom: 10px; }
+  button.primary {
+    width: 100%; margin-top: 6px; background: var(--text); color: var(--bg);
+    border: none; border-radius: 10px; padding: 12px; font-size: 0.92rem; font-weight: 600; cursor: pointer;
+  }
+  button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary.go { background: var(--accent); color: #0a0a0c; margin-top: 8px; }
+  button.ghost, a.ghost {
+    display: inline-block; background: transparent; border: 1px solid var(--border);
+    color: var(--muted); border-radius: 8px; padding: 6px 10px; font-size: 0.74rem;
+    cursor: pointer; text-decoration: none;
+  }
+  a.ghost.accent { border-color: var(--accent); color: var(--accent); }
+  #alert {
+    display: none; margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--warn); background: rgba(251,191,36,0.08); color: var(--warn); font-size: 0.8rem;
+  }
+  #alert.err { border-color: var(--danger); color: var(--danger); background: rgba(248,113,113,0.08); }
+  #alert.ok { border-color: var(--ok); color: var(--ok); background: rgba(52,211,153,0.08); }
+  #results { display: none; margin-top: 22px; }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 6px; text-align: center; }
+  .metric b { display: block; font-size: 0.95rem; }
+  .metric span { font-size: 0.65rem; color: var(--muted); }
+  .progress { height: 4px; background: var(--border); border-radius: 99px; margin-bottom: 12px; overflow: hidden; }
+  .progress > i { display: block; height: 100%; background: var(--ok); width: 0%; transition: width .25s; }
+  .prog-label { font-size: 0.72rem; color: var(--muted); margin-bottom: 10px; }
+  .line {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 8px; font-size: 0.82rem;
+  }
+  .line.done { opacity: 0.45; }
+  .line.active { border-color: var(--accent); }
+  .line .meta { color: var(--muted); font-size: 0.72rem; margin-top: 3px; }
+  .line .addr {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 0.7rem; color: var(--accent); word-break: break-all; margin-top: 4px;
+  }
+  .line .row-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .tag {
+    display: inline-block; font-size: 0.62rem; font-weight: 600; padding: 1px 6px;
+    border-radius: 999px; border: 1px solid var(--border); color: var(--muted); margin-left: 6px;
+  }
+  .tag.live { border-color: var(--ok); color: var(--ok); }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  details.adv { margin-top: 18px; color: var(--muted); font-size: 0.78rem; }
+  details.adv summary { cursor: pointer; margin-bottom: 8px; }
+  .status { font-size: 0.72rem; color: var(--muted); margin-top: 14px; }
+  .status.ok { color: var(--ok); }
+  .net { display: flex; gap: 8px; margin-bottom: 12px; }
+  .net button {
+    flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); color: var(--muted); cursor: pointer; font-size: 0.8rem;
+  }
+  .net button.on { border-color: var(--accent); color: var(--text); }
+  @media (max-width: 480px) { .metrics { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PrivateFlow</h1>
+  <p class="sub">Deposit once · Railgun ZK when available · auto hops/bridges · final address</p>
+
+  <div class="net">
+    <button type="button" id="btnTest" class="on" onclick="setNet('testnet')">Testnet</button>
+    <button type="button" id="btnMain" onclick="setNet('mainnet')">Mainnet</button>
+  </div>
+
+  <div class="row">
+    <div>
+      <label>Source</label>
+      <select id="sourceChain"></select>
+    </div>
+    <div>
+      <label>Destination</label>
+      <select id="destChain"></select>
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label>Amount</label>
+      <input id="amount" inputmode="decimal" value="0.01" />
+    </div>
+    <div>
+      <label>Mode</label>
+      <select id="mode">
+        <option value="economy" selected>Economy · 1 path (best for full auto)</option>
+        <option value="balanced">Balanced · 3 paths</option>
+        <option value="max">Max · 9 paths</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>Privacy rail</label>
+    <select id="privacyRail">
+      <option value="auto" selected>Auto · Railgun ZK when supported</option>
+      <option value="railgun">Force Railgun (EVM)</option>
+      <option value="hops">Hops / bridges only</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label>Final address (where you receive)</label>
+    <input id="finalAddr" placeholder="Your wallet on destination chain" autocomplete="off" />
+  </div>
+
+  <button class="primary" id="go" onclick="run()">Create plan</button>
+  <button class="primary go" id="autoBtn" onclick="startFullAuto()" disabled>Start full auto</button>
+  <div id="alert"></div>
+  <div class="status" id="status">Checking backend…</div>
+
+  <div id="results">
+    <div class="metrics">
+      <div class="metric"><b id="mFee">—</b><span>Fee est.</span></div>
+      <div class="metric"><b id="mPaths">—</b><span>Paths</span></div>
+      <div class="metric"><b id="mTime">—</b><span>Time</span></div>
+      <div class="metric"><b id="mScore">—</b><span>Privacy</span></div>
+    </div>
+    <div class="progress"><i id="progBar"></i></div>
+    <div class="prog-label" id="progLabel">0 / 0</div>
+    <div id="summary" class="line" style="margin-bottom:12px"></div>
+    <div id="timeline"></div>
+    <div class="actions">
+      <button class="ghost" onclick="downloadPlan()">Download</button>
+      <button class="ghost" onclick="copyPlan()">Copy</button>
+      <button class="ghost" id="stopBtn" onclick="stopAuto()" style="display:none">Stop</button>
+    </div>
+  </div>
+
+  <details class="adv">
+    <summary>Advanced · RPC / broadcast</summary>
+    <div class="field">
+      <label>Broadcast (required for unattended hops)</label>
+      <select id="broadcast_enabled">
+        <option value="false">Off</option>
+        <option value="true">On</option>
+      </select>
+    </div>
+    <button class="ghost" onclick="saveConfig()">Save</button>
+  </details>
+</div>
+
+<script>
+const API = (location.protocol === "file:") ? "http://127.0.0.1:8787" : "";
+const MAIN = ["ethereum","arbitrum","optimism","base","solana","tron","bsc","avalanche","polygon","bitcoin","litecoin","dogecoin","bitcoincash","cosmos","xrp","zcash"];
+const TEST = ["sepolia","base_sepolia","arbitrum_sepolia","optimism_sepolia"];
+let network = "testnet";
+let currentPlan = null;
+let autoRunning = false;
+let pollTimer = null;
+
+function setNet(n) {
+  network = n;
+  btnTest.className = n === "testnet" ? "on" : "";
+  btnMain.className = n === "mainnet" ? "on" : "";
+  fillChains();
+  amount.value = n === "testnet" ? "0.01" : "0.5";
+  mode.value = n === "testnet" ? "economy" : "balanced";
+}
+
+function fillChains() {
+  const list = network === "testnet" ? TEST : MAIN;
+  const opts = list.map(c => `<option value="${c}">${c}</option>`).join("");
+  sourceChain.innerHTML = destChain.innerHTML = opts;
+  if (network === "testnet") {
+    sourceChain.value = "sepolia";
+    destChain.value = "sepolia"; // same-chain = fully auto without external bridge
+  } else {
+    sourceChain.value = "ethereum";
+    destChain.value = "base";
+  }
+}
+
+function showAlert(msg, kind) {
+  if (!msg) { alert.style.display = "none"; alert.innerHTML = ""; alert.className = ""; return; }
+  alert.style.display = "block";
+  alert.className = kind === "err" ? "err" : kind === "ok" ? "ok" : "";
+  alert.innerHTML = msg;
+}
+
+async function health() {
+  try {
+    const r = await fetch(API + "/api/health");
+    const d = await r.json();
+    status.textContent = `Backend v${d.version} · broadcast ${d.broadcast_enabled ? "on" : "off"}`;
+    status.className = "status ok";
+    return d;
+  } catch {
+    status.textContent = "Backend offline · uvicorn :8787";
+    status.className = "status";
+    return null;
+  }
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch(API + "/api/config");
+    const d = await r.json();
+    broadcast_enabled.value = d.broadcast_enabled ? "true" : "false";
+  } catch {}
+}
+
+async function saveConfig() {
+  await fetch(API + "/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ broadcast_enabled: broadcast_enabled.value === "true" }),
+  });
+  health();
+}
+
+function payload() {
+  return {
+    source_chain: sourceChain.value,
+    dest_chain: destChain.value,
+    amount: parseFloat(amount.value),
+    mode: mode.value,
+    final_address: finalAddr.value.trim(),
+    privacy_rail: (document.getElementById("privacyRail") || {}).value || "auto",
+  };
+}
+
+async function run() {
+  showAlert("");
+  stopAuto();
+  if (!(await health())) { showAlert("Start backend first.", "err"); return; }
+  const body = payload();
+  if (!body.amount || body.amount <= 0) { showAlert("Enter amount.", "err"); return; }
+  if (!body.final_address || body.final_address.length < 8) { showAlert("Enter final address.", "err"); return; }
+
+  go.disabled = true; go.textContent = "Building…";
+  try {
+    const pfRes = await fetch(API + "/api/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_chain: body.source_chain, dest_chain: body.dest_chain, amount: body.amount, mode: body.mode }),
+    });
+    const pf = await pfRes.json();
+    if (pf.blockers && pf.blockers.length) {
+      showAlert(pf.blockers.map(b => "• " + b).join("<br>"), "err");
+      return;
+    }
+    const res = await fetch(API + "/api/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const d = data.detail;
+      throw new Error(typeof d === "string" ? d : (d && d.message) || JSON.stringify(d) || "Failed");
+    }
+    currentPlan = data;
+    render(data);
+    autoBtn.disabled = false;
+    const entry = (data.steps || []).find(s => s.type === "entry");
+    let faucet = "";
+    try {
+      const f = await fetch(API + "/api/faucets").then(r => r.json());
+      const url = (f.faucets || {})[body.source_chain];
+      if (url) faucet = `<br><a class="ghost accent" href="${url}" target="_blank" rel="noopener">Get testnet tokens</a>`;
+    } catch {}
+    showAlert(
+      `Plan ready. Send <b>${esc(body.amount)} ${esc(data.input_asset)}</b> to entry:<br>` +
+      `<span class="addr">${esc(entry && entry.address)}</span>${faucet}<br>` +
+      `Then press <b>Start full auto</b>.`,
+      "ok"
+    );
+  } catch (e) {
+    showAlert(e.message || String(e), "err");
+  } finally {
+    go.disabled = false; go.textContent = "Create plan";
+  }
+}
+
+function progressUI(plan) {
+  const steps = plan.steps || [];
+  const done = steps.filter(s => s.status === "done").length;
+  progBar.style.width = Math.round(100 * done / (steps.length || 1)) + "%";
+  progLabel.textContent = `${done} / ${steps.length}`;
+}
+
+function activeId(plan) {
+  const s = (plan.steps || []).find(x => x.status !== "done");
+  return s ? s.id : null;
+}
+
+function render(plan) {
+  const sim = plan.simulation;
+  results.style.display = "block";
+  mFee.textContent = "$" + sim.total_fee_usd;
+  mPaths.textContent = String(sim.total_paths);
+  mTime.textContent = sim.time_hours_min + "–" + sim.time_hours_max + "h";
+  mScore.textContent = String(sim.privacy_score);
+  progressUI(plan);
+  const act = activeId(plan);
+  summary.innerHTML =
+    `<strong>${esc(sim.input_asset)}</strong> ${esc(plan.source_chain)} → ` +
+    `<strong>${esc(sim.output_asset)}</strong> ${esc(plan.dest_chain)}` +
+    `<div class="meta">${esc(plan.mode)} · ${esc(plan.plan_id)}</div>`;
+  timeline.innerHTML = (plan.steps || []).map(s => {
+    const live = (s.note || "").includes("[live]");
+    const isDone = s.status === "done";
+    const open = s.action_url ? `<a class="ghost accent" href="${esc(s.action_url)}" target="_blank" rel="noopener">${esc(s.action_label || "Open")}</a>` : "";
+    return `<div class="line${isDone?" done":""}${s.id===act?" active":""}">
+      <div><strong>${esc(s.title)}</strong>${live?'<span class="tag live">live</span>':""}</div>
+      <div class="meta">${esc(s.chain)} · ${s.amount} ${esc(s.asset)}${s.fee_usd?` · $${s.fee_usd}`:""}</div>
+      ${s.address?`<div class="addr">${esc(s.address)}</div>`:""}
+      <div class="row-actions">
+        <button class="ghost" onclick="markDone('${esc(s.id)}')">${isDone?"Undo":"Done"}</button>${open}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+async function markDone(stepId) {
+  if (!currentPlan) return;
+  try {
+    const res = await fetch(`${API}/api/plan/${currentPlan.plan_id}/step/${stepId}/done`, { method: "POST" });
+    if (res.ok) { currentPlan = await res.json(); render(currentPlan); }
+  } catch {}
+}
+
+function stopAuto() {
+  autoRunning = false;
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  stopBtn.style.display = "none";
+  autoBtn.disabled = !currentPlan;
+  autoBtn.textContent = "Start full auto";
+}
+
+async function ensureBroadcast() {
+  if (broadcast_enabled.value === "true") return true;
+  if (!confirm("Enable broadcast so hops can send automatically from plan keys?")) return false;
+  broadcast_enabled.value = "true";
+  await saveConfig();
+  return true;
+}
+
+async function startFullAuto() {
+  if (!currentPlan) return;
+  if (!(await ensureBroadcast())) return;
+  autoRunning = true;
+  autoBtn.disabled = true;
+  autoBtn.textContent = "Auto running…";
+  stopBtn.style.display = "inline-block";
+  showAlert("Watching entry deposit, then auto-sending hops…", "ok");
+  tickLoop();
+}
+
+async function tickLoop() {
+  if (!autoRunning || !currentPlan) return;
+  try {
+    const res = await fetch(`${API}/api/plan/${currentPlan.plan_id}/execute-next`, { method: "POST" });
+    const data = await res.json();
+    if (data.plan) { currentPlan = data.plan; render(currentPlan); }
+
+    if (data.done) {
+      showAlert("Done. Funds should be at your final address.", "ok");
+      stopAuto();
+      return;
+    }
+    if (data.action === "deposit") {
+      const s = data.step || {};
+      const faucet = data.faucet ? `<br><a class="ghost accent" href="${esc(data.faucet)}" target="_blank" rel="noopener">Faucet</a>` : "";
+      showAlert(
+        `Waiting for deposit of <b>${esc(data.need)} ${esc(s.asset)}</b><br>` +
+        `<span class="addr">${esc(s.address)}</span>` +
+        (data.balance != null ? `<br>Balance: ${data.balance}` : "") + faucet,
+      );
+      pollTimer = setTimeout(tickLoop, 4000);
+      return;
+    }
+    if (data.action === "deposit_detected") {
+      showAlert(esc(data.message), "ok");
+      pollTimer = setTimeout(tickLoop, 800);
+      return;
+    }
+    if (data.action === "open_railgun") {
+      if (data.open_url) window.open(data.open_url, "_blank", "noopener");
+      showAlert(esc(data.message || "Complete Railgun shield/unshield in the app, mark Done, auto continues."));
+      pollTimer = setTimeout(tickLoop, 6000);
+      return;
+    }
+    if (data.action === "open_bridge") {
+      if (data.open_url) window.open(data.open_url, "_blank", "noopener");
+      showAlert(esc(data.message || "Bridge needs UI") + " — complete in the opened tab, mark Done, auto continues.", );
+      pollTimer = setTimeout(tickLoop, 6000);
+      return;
+    }
+    if (data.action === "broadcasted" || data.action === "bridge_submitted" || data.action === "bridge_skipped_same_chain" || data.action === "deposit_detected") {
+      showAlert(esc(data.message || data.action) + (data.tx_hash ? " · " + esc(data.tx_hash) : ""), "ok");
+      pollTimer = setTimeout(tickLoop, data.action === "bridge_submitted" ? 3000 : 1000);
+      return;
+    }
+    if (data.action === "broadcast_failed" || data.action === "enable_broadcast") {
+      showAlert(esc(data.message || "Broadcast issue"), "err");
+      stopAuto();
+      return;
+    }
+    if (data.action === "manual") {
+      showAlert(esc(data.message || "Manual step"), );
+      pollTimer = setTimeout(tickLoop, 4000);
+      return;
+    }
+    pollTimer = setTimeout(tickLoop, 1500);
+  } catch (e) {
+    showAlert(String(e.message || e), "err");
+    stopAuto();
+  }
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function planText() {
+  if (!currentPlan) return "";
+  const p = currentPlan;
+  let t = `PrivateFlow ${p.version||""}\n${p.plan_id}\n${p.source_chain}→${p.dest_chain}\n\n`;
+  (p.steps||[]).forEach((s,i)=>{
+    t += `${s.status==="done"?"[x]":"[ ]"} ${i+1}. ${s.title}\n  ${s.chain} ${s.amount} ${s.asset}\n`;
+    if (s.address) t += `  ${s.address}\n`;
+    t += "\n";
+  });
+  return t;
+}
+function copyPlan(){ navigator.clipboard.writeText(planText()); }
+function downloadPlan(){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([planText()],{type:"text/plain"}));
+  a.download=`privateflow-${currentPlan.plan_id}.txt`; a.click();
+}
+
+fillChains();
+health();
+loadConfig();
+</script>
+</body>
+</html>
