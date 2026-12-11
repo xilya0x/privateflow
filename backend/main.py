@@ -77,7 +77,8 @@ get_adapter, EVM, SOL = build_adapters(SETTINGS)
 app = FastAPI(title="PrivateFlow", version=VERSION)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # The UI is served from this same origin; only allow the local UI, never arbitrary websites.
+    allow_origins=["http://127.0.0.1:8787", "http://localhost:8787"],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
