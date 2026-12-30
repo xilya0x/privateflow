@@ -31,13 +31,9 @@ class EVMAdapter:
         self.rpc_map = rpc_map or {}
         self.rpc_fallbacks = rpc_fallbacks or {}
         self.broadcast_enabled = broadcast_enabled
-        self._nonce_offset: Dict[str, int] = {}
 
     def supports(self, chain: str) -> bool:
         return chain.lower() in self.CHAINS
-
-    def reset_nonce_tracker(self):
-        self._nonce_offset.clear()
 
     def new_wallet(self, chain: str = "ethereum") -> WalletInfo:
         acct = Account.create()
@@ -96,7 +92,7 @@ class EVMAdapter:
         from_key: str,
         to: str,
         amount_native: float,
-        reserve_gas: bool = True,
+        min_reserve: float = 0.0,
     ) -> dict:
         chain = chain.lower()
         info = self.CHAINS[chain]
@@ -125,22 +121,20 @@ class EVMAdapter:
                 payload["note"] = "Invalid destination address"
                 return payload
             to_cs = Web3.to_checksum_address(to)
-            on_chain_nonce = w3.eth.get_transaction_count(acct.address)
-            key = f"{chain}:{acct.address.lower()}"
-            offset = self._nonce_offset.get(key, 0)
-            nonce = on_chain_nonce + offset
-            self._nonce_offset[key] = offset + 1
-
+            nonce = w3.eth.get_transaction_count(acct.address)
             gas_price = w3.eth.gas_price
-            gas_limit = 21000
+            # Arbitrum needs more than 21000 gas for a plain transfer
+            gas_limit = w3.eth.estimate_gas({"from": acct.address, "to": to_cs, "value": 0})
             gas_cost = gas_limit * gas_price
 
-            # If reserve_gas and value looks like full balance intent, leave gas
-            bal = w3.eth.get_balance(acct.address)
-            if reserve_gas and value + gas_cost > bal:
-                value = max(0, bal - gas_cost)
-                payload["amount_native"] = float(value) / (10 ** decimals)
-                payload["value"] = value
+            # Keep headroom for price moves and L2 data fees
+            keep = max(2 * gas_cost, int(min_reserve * (10 ** decimals)))
+            value = min(value, w3.eth.get_balance(acct.address) - keep)
+            if value <= 0:
+                payload["status"] = "no_funds"
+                return payload
+            payload["value"] = value
+            payload["amount_native"] = float(value) / (10 ** decimals)
 
             tx = {
                 "to": to_cs,
@@ -169,6 +163,17 @@ class EVMAdapter:
             payload["status"] = "prepare_error"
             payload["note"] = str(e)
         return payload
+
+    def tx_status(self, chain: str, tx_hash: str) -> Optional[bool]:
+        """True mined ok, False reverted, None still pending or RPC unavailable."""
+        w3 = self._w3(chain)
+        if w3 is None:
+            return None
+        try:
+            h = tx_hash if tx_hash.startswith("0x") else "0x" + tx_hash
+            return w3.eth.get_transaction_receipt(h)["status"] == 1
+        except Exception:
+            return None
 
     def broadcast(self, prepared: dict) -> BroadcastResult:
         if not self.broadcast_enabled:

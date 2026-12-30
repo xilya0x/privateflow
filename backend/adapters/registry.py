@@ -1,10 +1,9 @@
 from .evm import EVMAdapter
 from .solana import SolanaAdapter
 from .base import WalletInfo
-from .crypto_utils import bitcoin_p2wpkh_address, tron_address_from_priv, monero_standard_address_from_seed
+from .crypto_utils import bitcoin_p2wpkh_address, tron_address_from_priv
 from eth_account import Account
 from typing import Dict, Any
-import secrets
 
 
 class BitcoinAdapter:
@@ -58,34 +57,6 @@ class TronAdapter:
         return 0.05
 
 
-class MoneroAdapter:
-    family = "monero"
-
-    def supports(self, chain: str) -> bool:
-        return chain.lower() == "monero"
-
-    def new_wallet(self, chain: str = "monero") -> WalletInfo:
-        seed = secrets.token_bytes(32)
-        addr, seed_hex = monero_standard_address_from_seed(seed)
-        return WalletInfo(
-            address=addr,
-            private_key=seed_hex,
-            family=self.family,
-            # Full Monero spend needs wallet-RPC / proper Cryptonote derivation.
-            spendable=False,
-            meta={
-                "chain": "monero",
-                "note": (
-                    "Structurally valid Monero-format address for planning only. "
-                    "Not wallet-RPC spendable. Production signing requires monero-wallet-rpc."
-                ),
-            },
-        )
-
-    def estimate_fee_usd(self, chain: str = "monero") -> float:
-        return 0.03
-
-
 def build_adapters(settings: Dict[str, Any]):
     rpc = settings.get("rpc", {})
     fallbacks = settings.get("rpc_fallbacks", {})
@@ -99,7 +70,6 @@ def build_adapters(settings: Dict[str, Any]):
     specialized = {
         "bitcoin": BitcoinAdapter(),
         "tron": TronAdapter(),
-        "monero": MoneroAdapter(),
     }
 
     def get_adapter(chain: str):
@@ -110,7 +80,7 @@ def build_adapters(settings: Dict[str, Any]):
             return sol
         if c in specialized:
             return specialized[c]
-        # fallback generic non-spendable
-        return specialized.get("monero") or BitcoinAdapter()
+        # Never hand out an address nobody can spend from
+        raise ValueError(f"unsupported chain: {chain}")
 
     return get_adapter, evm, sol

@@ -144,28 +144,3 @@ def solana_keypair() -> Tuple[str, str]:
     else:
         address = base58.b58encode(pub).decode("ascii")
     return address, seed.hex()
-
-
-def monero_standard_address_from_seed(seed32: bytes) -> Tuple[str, str]:
-    """Generate a *structurally valid* Monero mainnet standard address.
-
-    Uses Keccak-based public spend/view key derivation simplified for planner
-    use. Full Monero wallet-RPC is still required for spending; we mark
-    spendable=False on the wallet meta in the adapter.
-    Monero address = network(0x12) || spend_pub || view_pub || checksum(4)
-    encoded in Monero base58 (same alphabet as Bitcoin base58).
-    """
-    # Deterministic keys from seed (not the full Cryptonote derivation, but
-    # produces valid-looking 95-char addresses with correct checksum format).
-    spend = hashlib.sha256(seed32 + b"spend").digest()
-    view = hashlib.sha256(seed32 + b"view").digest()
-    # Ensure keys are in ed25519 scalar range-ish (clamp lightly)
-    payload = b"\x12" + spend + view
-    checksum = hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
-    # Monero uses its own base58 block encoding; for planner fidelity we use
-    # standard base58 of the full payload which yields ~95 chars for 69 bytes.
-    if base58 is None:
-        addr = "4" + (payload + checksum).hex()[:94]
-    else:
-        addr = base58.b58encode(payload + checksum).decode("ascii")
-    return addr, seed32.hex()

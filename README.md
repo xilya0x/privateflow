@@ -23,7 +23,7 @@ Simulate paths, estimate fees, detect deposits and assist hop execution with key
 - **Plan** a route across chains: choose source, destination, mode (`economy`, `balanced`, `max`) and privacy rail (`auto`, `railgun`, `hops`)
 - **Simulate** the plan first: hop count and estimated fees per chain
 - **Detect deposits** on the entry address and walk the steps one at a time
-- **Assist execution** of each hop with the plan's own keys: native transfers on EVM and Solana, optional EVM bridge assist
+- **Assist execution** of each hop with the plan's own keys: automatic native transfers on EVM chains, optional EVM bridge assist. Solana, Tron and Bitcoin steps are sent from your own wallet
 - **Testnet first**: Sepolia and the Base, Arbitrum and Optimism Sepolia networks are built in
 
 ## Quick start
@@ -55,11 +55,18 @@ On Windows run `run.bat`. On Linux and macOS you can also use `./run.sh`.
 |------|--------|
 | **Broadcast is off by default** | Nothing is sent to a chain until you switch it on |
 | **Local only** | The server binds to `127.0.0.1` and accepts browser calls only from the local UI |
-| **Keys stay local** | Plan keys are generated on your machine and held in the server's memory. A restart or **Reset** clears them |
+| **Keys stay local** | Plan keys are generated on your machine and held in the server's memory. A restart or **Reset** clears them, so save the recovery key file before you deposit |
 | **Settings stay private** | `backend/config/settings.json` is git-ignored. Copy from `settings.example.json` |
 | **Testnet first** | The default network is `testnet` |
 
 Plan keys are shown to the local UI so you can fund and recover the entry address. Treat the screen and the running process like a wallet. Never expose port 8787 beyond your own machine.
+
+## Tests
+
+```bash
+pip install -r backend/requirements.txt pytest
+python -m pytest -q
+```
 
 ## Configuration
 

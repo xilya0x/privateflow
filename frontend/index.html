@@ -151,6 +151,7 @@
     <div id="timeline"></div>
     <div class="actions">
       <button class="ghost" onclick="downloadPlan()">Download</button>
+      <button class="ghost" onclick="downloadKeys()">Recovery keys</button>
       <button class="ghost" onclick="copyPlan()">Copy</button>
       <button class="ghost" id="stopBtn" onclick="stopAuto()" style="display:none">Stop</button>
     </div>
@@ -171,12 +172,13 @@
 
 <script>
 const API = (location.protocol === "file:") ? "http://127.0.0.1:8787" : "";
-const MAIN = ["ethereum","arbitrum","optimism","base","solana","tron","bsc","avalanche","polygon","bitcoin","litecoin","dogecoin","bitcoincash","cosmos","xrp","zcash"];
+const MAIN = ["ethereum","arbitrum","optimism","base","solana","tron","bitcoin"];
 const TEST = ["sepolia","base_sepolia","arbitrum_sepolia","optimism_sepolia"];
 let network = "testnet";
 let currentPlan = null;
 let autoRunning = false;
 let pollTimer = null;
+let openedStep = null;
 
 function setNet(n) {
   network = n;
@@ -281,7 +283,6 @@ async function run() {
     }
     currentPlan = data;
     render(data);
-    autoBtn.disabled = false;
     const entry = (data.steps || []).find(s => s.type === "entry");
     let faucet = "";
     try {
@@ -289,12 +290,23 @@ async function run() {
       const url = (f.faucets || {})[body.source_chain];
       if (url) faucet = `<br><a class="ghost accent" href="${url}" target="_blank" rel="noopener">Get testnet tokens</a>`;
     } catch {}
+    // The deposit address stays hidden until the keys are saved: the server keeps them in memory only.
+    autoBtn.disabled = true;
     showAlert(
-      `Plan ready. Send <b>${esc(body.amount)} ${esc(data.input_asset)}</b> to entry:<br>` +
-      `<span class="addr">${esc(entry && entry.address)}</span>${faucet}<br>` +
-      `Then press <b>Start full auto</b>.`,
-      "ok"
+      `Plan ready. First save the recovery keys. Without them, funds are lost if the server stops.<br>` +
+      `<button class="ghost accent" id="saveKeys">Save recovery keys</button>`
     );
+    document.getElementById("saveKeys").onclick = () => {
+      downloadKeys();
+      autoBtn.disabled = false;
+      showAlert(
+        `Check that the key file was saved and keep it private.<br>` +
+        `Send <b>${esc(body.amount)} ${esc(data.input_asset)}</b> to entry:<br>` +
+        `<span class="addr">${esc(entry && entry.address)}</span>${faucet}<br>` +
+        `Then press <b>Start full auto</b>.`,
+        "ok"
+      );
+    };
   } catch (e) {
     showAlert(e.message || String(e), "err");
   } finally {
@@ -336,7 +348,7 @@ function render(plan) {
       <div class="meta">${esc(s.chain)} · ${s.amount} ${esc(s.asset)}${s.fee_usd?` · $${s.fee_usd}`:""}</div>
       ${s.address?`<div class="addr">${esc(s.address)}</div>`:""}
       <div class="row-actions">
-        <button class="ghost" onclick="markDone('${esc(s.id)}')">${isDone?"Undo":"Done"}</button>${open}
+        <button class="ghost" ${isDone?"disabled":""} onclick="markDone('${esc(s.id)}')">Done</button>${open}
       </div>
     </div>`;
   }).join("");
@@ -406,13 +418,13 @@ async function tickLoop() {
       return;
     }
     if (data.action === "open_railgun") {
-      if (data.open_url) window.open(data.open_url, "_blank", "noopener");
+      if (data.open_url && openedStep !== data.step.id) { openedStep = data.step.id; window.open(data.open_url, "_blank", "noopener"); }
       showAlert(esc(data.message || "Complete Railgun shield/unshield in the app, mark Done, auto continues."));
       pollTimer = setTimeout(tickLoop, 6000);
       return;
     }
     if (data.action === "open_bridge") {
-      if (data.open_url) window.open(data.open_url, "_blank", "noopener");
+      if (data.open_url && openedStep !== data.step.id) { openedStep = data.step.id; window.open(data.open_url, "_blank", "noopener"); }
       showAlert(esc(data.message || "Bridge needs UI") + " — complete in the opened tab, mark Done, auto continues.", );
       pollTimer = setTimeout(tickLoop, 6000);
       return;
@@ -425,6 +437,11 @@ async function tickLoop() {
     if (data.action === "broadcast_failed" || data.action === "enable_broadcast") {
       showAlert(esc(data.message || "Broadcast issue"), "err");
       stopAuto();
+      return;
+    }
+    if (data.action === "pending") {
+      showAlert(esc(data.message));
+      pollTimer = setTimeout(tickLoop, 5000);
       return;
     }
     if (data.action === "manual") {
@@ -452,6 +469,13 @@ function planText() {
     t += "\n";
   });
   return t;
+}
+function downloadKeys(){
+  const keys = currentPlan.steps.filter(s => s.private_key && s.address)
+    .map(s => `${s.title}\n  chain: ${s.chain}\n  address: ${s.address}\n  private key: ${s.private_key}\n`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([`PRIVATE KEYS - never share this file\n\n${keys.join("\n")}`], {type:"text/plain"}));
+  a.download = `privateflow-${currentPlan.plan_id}-KEYS.txt`; a.click();
 }
 function copyPlan(){ navigator.clipboard.writeText(planText()); }
 function downloadPlan(){

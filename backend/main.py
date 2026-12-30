@@ -15,19 +15,24 @@ Changes in 5.6:
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Literal, Dict, Any
 from pathlib import Path
 from enum import Enum
+import re
 import secrets
 import time
 import json
 import html
 
+import base58
+from web3 import Web3
+
 from adapters import build_adapters
+from adapters.evm import EVMAdapter
 from live_quotes import best_live_quote, preflight_min_amount, fetch_thor_halted
 from bridge_auto import execute_debridge_bridge, is_evm
 from railgun import (
@@ -39,7 +44,7 @@ from railgun import (
 ROOT = Path(__file__).parent
 CONFIG_PATH = ROOT / "config" / "settings.json"
 EXAMPLE_PATH = ROOT / "config" / "settings.example.json"
-VERSION = "5.12.0"
+VERSION = "5.13.0"
 
 
 def load_settings() -> Dict[str, Any]:
@@ -84,6 +89,9 @@ app.add_middleware(
     allow_headers=["Content-Type"],
 )
 
+# Rejects DNS-rebinding: a hostile domain resolving to 127.0.0.1 carries its own Host header.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
 CHAIN_PROFILE = {
     "solana":     {"native": "SOL",  "cost": "low",    "base_hops": 6, "avg_fee_usd": 0.004, "bridge_fee_usd": 0.35, "gas_reserve": 0.00001},
     "base":       {"native": "ETH",  "cost": "low",    "base_hops": 5, "avg_fee_usd": 0.02,  "bridge_fee_usd": 0.40, "gas_reserve": 0.00005},
@@ -92,15 +100,6 @@ CHAIN_PROFILE = {
     "optimism":   {"native": "ETH",  "cost": "medium", "base_hops": 4, "avg_fee_usd": 0.05,  "bridge_fee_usd": 0.45, "gas_reserve": 0.00008},
     "ethereum":   {"native": "ETH",  "cost": "high",   "base_hops": 2, "avg_fee_usd": 1.80,  "bridge_fee_usd": 2.80, "gas_reserve": 0.001},
     "bitcoin":    {"native": "BTC",  "cost": "high",   "base_hops": 2, "avg_fee_usd": 1.80,  "bridge_fee_usd": 3.50, "gas_reserve": 0.00005},
-    "bsc":        {"native": "BNB",  "cost": "low",    "base_hops": 4, "avg_fee_usd": 0.04,  "bridge_fee_usd": 0.50, "gas_reserve": 0.0002},
-    "avalanche":  {"native": "AVAX", "cost": "low",    "base_hops": 4, "avg_fee_usd": 0.02,  "bridge_fee_usd": 0.55, "gas_reserve": 0.01},
-    "polygon":    {"native": "POL",  "cost": "low",    "base_hops": 4, "avg_fee_usd": 0.01,  "bridge_fee_usd": 0.45, "gas_reserve": 0.05},
-    "litecoin":   {"native": "LTC",  "cost": "medium", "base_hops": 3, "avg_fee_usd": 0.04,  "bridge_fee_usd": 1.20, "gas_reserve": 0.001},
-    "dogecoin":   {"native": "DOGE", "cost": "low",    "base_hops": 3, "avg_fee_usd": 0.03,  "bridge_fee_usd": 1.00, "gas_reserve": 1.0},
-    "bitcoincash":{"native": "BCH",  "cost": "medium", "base_hops": 3, "avg_fee_usd": 0.02,  "bridge_fee_usd": 1.10, "gas_reserve": 0.0001},
-    "cosmos":     {"native": "ATOM", "cost": "low",    "base_hops": 3, "avg_fee_usd": 0.03,  "bridge_fee_usd": 0.90, "gas_reserve": 0.01},
-    "xrp":        {"native": "XRP",  "cost": "low",    "base_hops": 3, "avg_fee_usd": 0.001, "bridge_fee_usd": 0.80, "gas_reserve": 0.1},
-    "zcash":      {"native": "ZEC",  "cost": "medium", "base_hops": 3, "avg_fee_usd": 0.02,  "bridge_fee_usd": 1.30, "gas_reserve": 0.0001},
     # EVM testnets (full auto deposit→hops→exit)
     "sepolia":         {"native": "ETH", "cost": "low", "base_hops": 2, "avg_fee_usd": 0.01, "bridge_fee_usd": 0.05, "gas_reserve": 0.0002},
     "base_sepolia":     {"native": "ETH", "cost": "low", "base_hops": 2, "avg_fee_usd": 0.005, "bridge_fee_usd": 0.03, "gas_reserve": 0.0001},
@@ -146,7 +145,7 @@ INDICATIVE_USD = {
 # Families used to pick an orthogonal middle rail
 EVM_FAMILY = {"ethereum", "arbitrum", "optimism", "base"}
 # Preferred cheap modern intermediate chains (order = preference)
-CHEAP_MIDDLE_CANDIDATES = ["solana", "base", "tron", "bsc", "avalanche", "polygon", "litecoin", "dogecoin", "base_sepolia", "arbitrum_sepolia", "optimism_sepolia"]
+CHEAP_MIDDLE_CANDIDATES = ["solana", "base", "tron", "base_sepolia", "arbitrum_sepolia", "optimism_sepolia"]
 
 
 def _to_usd(amount: float, asset: str) -> float:
@@ -265,6 +264,8 @@ class Step(BaseModel):
     status: StepStatus = StepStatus.pending
     prepared_tx: Optional[Dict[str, Any]] = None
     spendable: bool = True
+    source_step_id: Optional[str] = None  # step whose address funds this one
+    tx_hash: Optional[str] = None
 
 
 class SimulationSummary(BaseModel):
@@ -395,21 +396,6 @@ def _wallet(chain: str):
     return w
 
 
-def _prepare(chain: str, key: Optional[str], to: str, amount: float):
-    if not key:
-        return None
-    chain = chain.split("→")[0].strip().lower()
-    adapter = get_adapter(chain)
-    try:
-        if chain in ("ethereum", "arbitrum", "optimism", "base") and hasattr(adapter, "prepare_native_transfer"):
-            return adapter.prepare_native_transfer(chain, key, to, amount, reserve_gas=True)
-        if chain == "solana" and hasattr(adapter, "prepare_native_transfer"):
-            return adapter.prepare_native_transfer(key, to, amount)
-    except Exception as e:
-        return {"status": "prepare_failed", "error": str(e)}
-    return None
-
-
 def _apply_gas_reserve(chain: str, amount: float) -> float:
     """Subtract a small reserve so hop never tries to spend 100% of balance."""
     reserve = CHAIN_PROFILE.get(chain, {}).get("gas_reserve", 0)
@@ -454,11 +440,78 @@ def compute_privacy_score(
     return max(20, min(94, score))
 
 
+def valid_address(chain: str, address: str) -> bool:
+    if chain in EVMAdapter.CHAINS:
+        # is_address also enforces the EIP-55 checksum on mixed-case input
+        return Web3.is_address(address)
+    try:
+        if chain == "solana":
+            return len(base58.b58decode(address)) == 32
+        if chain == "tron":
+            raw = base58.b58decode_check(address)
+            return len(raw) == 21 and raw[0] == 0x41
+    except ValueError:
+        return False
+    if chain == "bitcoin":
+        return bool(re.fullmatch(r"(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})", address))
+    return False
+
+
+def _finish(plan: Dict[str, Any], step: Dict[str, Any]) -> None:
+    step["status"] = StepStatus.done.value
+    done = all(x.get("status") == StepStatus.done.value for x in plan["steps"])
+    plan["status"] = "completed" if done else "in_progress"
+
+
+def send_step(plan: Dict[str, Any], step: Dict[str, Any]) -> Dict[str, Any]:
+    """Sign and send one EVM transfer now, from live balance, nonce and gas price.
+
+    A step is done only after its transaction is mined, and a pending
+    transaction is never signed a second time.
+    """
+    def reply(action: str, message: str, ok: bool = True) -> Dict[str, Any]:
+        return {"ok": ok, "done": plan["status"] == "completed", "action": action,
+                "step": step, "message": message, "tx_hash": step.get("tx_hash"), "plan": plan}
+
+    chain = step["chain"]
+    source = next((s for s in plan["steps"] if s["id"] == step.get("source_step_id")), None)
+    if chain not in EVMAdapter.CHAINS or not source or source["chain"].split("→")[-1] != chain:
+        return reply("manual", f"Send this step from your own wallet, then mark it Done: {step['title']}")
+    if step.get("tx_hash"):
+        status = EVM.tx_status(chain, step["tx_hash"])
+        if status is None:
+            return reply("pending", "Waiting for the transaction to be mined")
+        if status:
+            _finish(plan, step)
+            return reply("broadcasted", f"Confirmed: {step['title']}")
+        step["tx_hash"] = None
+        return reply("broadcast_failed", "Transaction reverted on chain", ok=False)
+    if not SETTINGS.get("broadcast_enabled", False):
+        return reply("enable_broadcast", "Enable broadcast in Advanced to auto-send signed hops.", ok=False)
+
+    reserve = CHAIN_PROFILE[chain]["gas_reserve"]
+    prepared = EVM.prepare_native_transfer(
+        chain, source["private_key"], step["address"], step["amount"], min_reserve=reserve
+    )
+    if prepared["status"] == "no_funds":
+        return reply("pending", f"Waiting for funds to arrive at {prepared['from']}")
+    if prepared["status"] != "signed":
+        return reply("broadcast_failed", prepared.get("note") or prepared["status"], ok=False)
+    result = EVM.broadcast(prepared)
+    if not result.ok:
+        return reply("broadcast_failed", str(result.error), ok=False)
+    step["tx_hash"] = result.tx_hash
+    step["note"] += f" | broadcast {result.tx_hash}"
+    return reply("pending", f"Sent {step['title']}, waiting for confirmation")
+
+
 def build_plan(req: RouteRequest) -> Plan:
     src = req.source_chain.lower()
     dst = req.dest_chain.lower()
     if src not in CHAIN_PROFILE or dst not in CHAIN_PROFILE:
         raise HTTPException(400, f"Unsupported chain: {list(CHAIN_PROFILE)}")
+    if not valid_address(dst, req.final_address):
+        raise HTTPException(400, f"final_address is not a valid {dst} address")
 
     mode = req.mode
     if mode not in MODE_PROFILE:
@@ -502,10 +555,6 @@ def build_plan(req: RouteRequest) -> Plan:
 
     clean_head, clean_tail = 1, 1
     middle = max(0, hops - clean_head - clean_tail)
-
-    # Reset EVM nonce tracker for this plan
-    if hasattr(EVM, "reset_nonce_tracker"):
-        EVM.reset_nonce_tracker()
 
     steps: List[Step] = []
     total_fee = 0.0
@@ -552,7 +601,6 @@ def build_plan(req: RouteRequest) -> Plan:
                 delay_hours=_delay(mode), fee_usd=round(fee, 4),
                 note=f"Mode {mode} auto-split share ≈ {part} (send {send_amt} after gas reserve)",
                 is_clean_zone=True,
-                prepared_tx=_prepare(src, prev_key, w.address, send_amt),
                 spendable=getattr(w, "spendable", True),
             ))
             prev_key = w.private_key
@@ -571,7 +619,6 @@ def build_plan(req: RouteRequest) -> Plan:
                 address=w.address, private_key=w.private_key,
                 delay_hours=_delay(mode), fee_usd=round(fee, 4),
                 note="Clean zone near entry", is_clean_zone=True,
-                prepared_tx=_prepare(current_chain, prev_key, w.address, send_amt),
                 spendable=getattr(w, "spendable", True),
             ))
             prev_key = w.private_key
@@ -703,7 +750,6 @@ def build_plan(req: RouteRequest) -> Plan:
                     address=w.address, private_key=w.private_key,
                     delay_hours=_delay(mode), fee_usd=round(fee, 4),
                     note="Middle zone hop", is_clean_zone=False,
-                    prepared_tx=_prepare(current_chain, prev_key, w.address, send_amt),
                     spendable=getattr(w, "spendable", True),
                 ))
                 prev_key = w.private_key
@@ -786,7 +832,6 @@ def build_plan(req: RouteRequest) -> Plan:
                 address=w.address, private_key=w.private_key,
                 delay_hours=_delay(mode), fee_usd=round(fee, 4),
                 note="Clean zone near exit", is_clean_zone=True,
-                prepared_tx=_prepare(dst, prev_key, w.address, send_amt),
                 spendable=getattr(w, "spendable", True),
             ))
             prev_key = w.private_key
@@ -804,7 +849,6 @@ def build_plan(req: RouteRequest) -> Plan:
             address=req.final_address, private_key=None,
             delay_hours=_delay(mode), fee_usd=round(fee, 4),
             note="Reaches your destination", is_clean_zone=True,
-            prepared_tx=_prepare(dst, prev_key, req.final_address, send_amt),
         ))
         idx += 1
 
@@ -816,6 +860,12 @@ def build_plan(req: RouteRequest) -> Plan:
             address=req.final_address, private_key=None, fee_usd=0,
             note="All paths recombine here", is_clean_zone=True,
         ))
+
+    holder: Dict[int, str] = {}
+    for s in steps[1:]:
+        s.source_step_id = holder.get(s.path_id, steps[0].id)
+        if s.address and s.private_key:
+            holder[s.path_id] = s.id
 
     delays = [s.delay_hours or 0.25 for s in steps]
     base = sum(delays) / max(1, split_n)
@@ -1155,22 +1205,7 @@ def execute_next(plan_id: str):
                 "message": "Enable broadcast for automatic bridge submission.",
                 "plan": p,
             }
-        # Source of funds = last completed step with a private key
-        steps = p.get("steps") or []
-        src_step = None
-        for s in reversed(steps):
-            if s.get("id") == nxt.get("id"):
-                continue
-            if s.get("status") == StepStatus.done.value and s.get("private_key"):
-                src_step = s
-                break
-        if not src_step or not src_step.get("private_key"):
-            # fallback: any prior step with key
-            for s in steps:
-                if s.get("id") == nxt.get("id"):
-                    break
-                if s.get("private_key"):
-                    src_step = s
+        src_step = next((s for s in steps if s["id"] == nxt.get("source_step_id")), None)
         chain_field = (nxt.get("chain") or "")
         if "→" in chain_field:
             from_chain, to_chain = [x.strip().lower() for x in chain_field.split("→", 1)]
@@ -1193,8 +1228,6 @@ def execute_next(plan_id: str):
             }
 
         amount = float(src_step.get("amount") if src_step else nxt.get("amount") or 0)
-        recipient = nxt.get("address") or p.get("steps", [{}])[-1].get("address")
-        # Prefer destination temp wallet on this bridge step
         recipient = nxt.get("address")
 
         if src_step and is_evm(from_chain) and is_evm(to_chain) and recipient:
@@ -1216,13 +1249,8 @@ def execute_next(plan_id: str):
                 broadcast_fn=_bcast,
             )
             if result.get("ok"):
-                nxt["status"] = StepStatus.done.value
                 nxt["note"] = (nxt.get("note") or "") + f" | auto-bridge {result.get('tx_hash')}"
-                p["status"] = (
-                    "completed"
-                    if all(x.get("status") == StepStatus.done.value for x in steps)
-                    else "in_progress"
-                )
+                _finish(p, nxt)
                 PLANS[plan_id] = p
                 return {
                     "ok": True,
@@ -1254,63 +1282,16 @@ def execute_next(plan_id: str):
             "plan": p,
         }
 
-    # Prepared hop / split / final_send: try broadcast
-    prepared = nxt.get("prepared_tx")
-    if prepared and prepared.get("raw_transaction"):
-        if not SETTINGS.get("broadcast_enabled", False):
-            return {
-                "ok": False,
-                "done": False,
-                "action": "enable_broadcast",
-                "step": nxt,
-                "message": "Enable broadcast in Advanced to auto-send signed hops.",
-                "plan": p,
-            }
-        chain = (nxt.get("chain") or "").split("→")[0].strip().lower()
-        adapter = get_adapter(chain if chain in CHAIN_PROFILE else p["source_chain"])
-        if not hasattr(adapter, "broadcast"):
-            return {
-                "ok": False,
-                "done": False,
-                "action": "manual",
-                "step": nxt,
-                "message": "No broadcast adapter for this chain.",
-                "plan": p,
-            }
-        result = adapter.broadcast(prepared)
-        ok = getattr(result, "ok", None)
-        if ok is None and isinstance(result, dict):
-            ok = result.get("ok")
-        if ok:
-            nxt["status"] = StepStatus.done.value
-            tx_hash = getattr(result, "tx_hash", None) or (result.get("tx_hash") if isinstance(result, dict) else None)
-            nxt["note"] = (nxt.get("note") or "") + f" | broadcast {tx_hash or 'ok'}"
-            p["status"] = (
-                "completed"
-                if all(x.get("status") == StepStatus.done.value for x in steps)
-                else "in_progress"
-            )
-            PLANS[plan_id] = p
-            return {
-                "ok": True,
-                "done": p["status"] == "completed",
-                "action": "broadcasted",
-                "tx_hash": tx_hash,
-                "step": nxt,
-                "message": f"Broadcasted step {nxt.get('title')}",
-                "plan": p,
-            }
-        err = getattr(result, "error", None) or (result.get("error") if isinstance(result, dict) else str(result))
-        return {
-            "ok": False,
-            "done": False,
-            "action": "broadcast_failed",
-            "step": nxt,
-            "message": str(err),
-            "plan": p,
-        }
+    # hop / split / merge / final_send
+    if stype in ("hop", "split", "merge", "final_send"):
+        return send_step(p, nxt)
 
-    # Fallback: markable manual step
+    # "final" is the recombination summary: nothing left to send
+    if stype == "final":
+        _finish(p, nxt)
+        return {"ok": True, "done": p["status"] == "completed", "action": "broadcasted",
+                "step": nxt, "message": "All paths sent", "plan": p}
+
     return {
         "ok": True,
         "done": False,
@@ -1330,23 +1311,17 @@ def broadcast_step(plan_id: str, step_id: str):
     step = next((s for s in p["steps"] if s["id"] == step_id), None)
     if not step:
         raise HTTPException(404, "Step not found")
-    prepared = step.get("prepared_tx")
-    if not prepared:
-        raise HTTPException(400, "No prepared tx on this step")
-    chain = step.get("chain", "").split("→")[0]
-    adapter = get_adapter(chain if chain in CHAIN_PROFILE else p["source_chain"])
-    if not hasattr(adapter, "broadcast"):
-        raise HTTPException(400, "Broadcast not supported for this chain adapter")
-    result = adapter.broadcast(prepared)
-    return result.__dict__ if hasattr(result, "__dict__") else result
+    if step["status"] == StepStatus.done.value:
+        raise HTTPException(400, "Step already done")
+    if step["type"] not in ("hop", "split", "merge", "final_send"):
+        raise HTTPException(400, "This step has no automatic transfer")
+    return send_step(p, step)
 
 
 @app.post("/api/reset")
 def reset():
     n = len(PLANS)
     PLANS.clear()
-    if hasattr(EVM, "reset_nonce_tracker"):
-        EVM.reset_nonce_tracker()
     return {"reset": True, "cleared_plans": n}
 
 
