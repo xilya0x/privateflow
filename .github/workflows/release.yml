@@ -2,29 +2,62 @@ name: Release
 on:
   push:
     tags: ['v*']
+    branches: ['feat/**']   # builds and tests the installers without publishing
   workflow_dispatch:
     inputs:
       version:
         description: Release tag
         required: true
-        default: v5.13.0
+        default: v5.14.0
+env:
+  TAG: ${{ github.event.inputs.version || (github.ref_type == 'tag' && github.ref_name) || 'v5.14.0' }}
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    env:
-      TAG: ${{ github.event.inputs.version || github.ref_name }}
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Package
-        run: git archive --format=zip --prefix="privateflow-$TAG/" -o "privateflow-$TAG.zip" HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt pyinstaller
+      - if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
+      - name: Build and start the packaged app
+        shell: bash
+        run: |
+          run=""; [ "$RUNNER_OS" = "Linux" ] && run="xvfb-run -a"
+          $run packaging/build.sh "${TAG#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" --target "$GITHUB_SHA" "privateflow-$TAG.zip" --title "PrivateFlow $TAG" --notes "Fixes fund-loss bugs: fake deposit addresses for unsupported chains, zero-value transfers and unrecoverable keys. Windows launcher fixed.
+          git archive --format=zip --prefix="privateflow-$TAG/" -o "out/privateflow-$TAG-source.zip" HEAD
+          (cd out && sha256sum * > SHA256SUMS)
+          gh release create "$TAG" --target "$GITHUB_SHA" out/* --title "PrivateFlow $TAG" --notes "Installers: Windows setup.exe, macOS dmg (Apple Silicon), Linux deb or portable tar.gz.
 
-          Needs Python 3.10+. Unzip, then: Windows run.bat, Linux/macOS ./run.sh. Open http://127.0.0.1:8787
+          The builds are not code-signed: on Windows choose More info > Run anyway; on macOS right-click the app > Open.
 
           Not yet tested with real funds on a live network. Try a testnet (Sepolia) first."

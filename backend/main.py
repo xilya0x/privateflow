@@ -26,6 +26,7 @@ import re
 import secrets
 import time
 import json
+import sys
 import html
 
 import base58
@@ -41,10 +42,12 @@ from railgun import (
     RAILGUN_APP, both_support as railgun_both,
 )
 
-ROOT = Path(__file__).parent
-CONFIG_PATH = ROOT / "config" / "settings.json"
+FROZEN = getattr(sys, "frozen", False)
+# Installed builds keep read-only files inside the bundle and settings in the user's folder.
+ROOT = Path(sys._MEIPASS) / "backend" if FROZEN else Path(__file__).parent
+CONFIG_PATH = (Path.home() / ".privateflow" if FROZEN else ROOT / "config") / "settings.json"
 EXAMPLE_PATH = ROOT / "config" / "settings.example.json"
-VERSION = "5.13.0"
+VERSION = "5.14.0"
 
 
 def load_settings() -> Dict[str, Any]:
@@ -52,6 +55,7 @@ def load_settings() -> Dict[str, Any]:
         return json.loads(CONFIG_PATH.read_text())
     if EXAMPLE_PATH.exists():
         data = json.loads(EXAMPLE_PATH.read_text())
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
         CONFIG_PATH.write_text(json.dumps(data, indent=2))
         return data
     data = {
@@ -1325,7 +1329,7 @@ def reset():
     return {"reset": True, "cleared_plans": n}
 
 
-FRONTEND_DIR = Path(__file__).parent.parent / "frontend"
+FRONTEND_DIR = ROOT.parent / "frontend"
 
 
 @app.get("/")
