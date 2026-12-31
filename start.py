@@ -74,8 +74,8 @@ def main() -> None:
 
     print("")
     print("  PrivateFlow is starting")
-    print("  Open → http://127.0.0.1:8787")
-    print("  Stop  → Ctrl+C")
+    print("  Open -> http://127.0.0.1:8787")
+    print("  Stop  -> Ctrl+C")
     print("")
 
     # Run uvicorn with the venv interpreter (no system pip)
@@ -85,6 +85,12 @@ def main() -> None:
         "--host", "127.0.0.1",
         "--port", "8787",
     ]
+    if os.name == "nt":
+        # exec on Windows splits paths with spaces and detaches the console
+        try:
+            sys.exit(subprocess.call(cmd, env=env))
+        except KeyboardInterrupt:
+            sys.exit(0)
     os.execvpe(str(py), cmd, env)
 
 

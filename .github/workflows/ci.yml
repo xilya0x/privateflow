@@ -7,7 +7,11 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,3 +19,13 @@ jobs:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt pytest
       - run: python -m pytest -q
+      - name: Start the app the way a user does
+        shell: bash
+        run: |
+          python start.py > start.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:8787/ > /dev/null && exit 0
+            sleep 2
+          done
+          cat start.log
+          exit 1
