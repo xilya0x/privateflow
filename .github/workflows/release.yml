@@ -2,20 +2,28 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag
+        required: true
+        default: v5.13.0
 permissions:
   contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - name: Package
-        run: git archive --format=zip --prefix="privateflow-$GITHUB_REF_NAME/" -o "privateflow-$GITHUB_REF_NAME.zip" HEAD
+        run: git archive --format=zip --prefix="privateflow-$TAG/" -o "privateflow-$TAG.zip" HEAD
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "privateflow-$GITHUB_REF_NAME.zip" --title "PrivateFlow $GITHUB_REF_NAME" --notes "Fixes fund-loss bugs: fake deposit addresses for unsupported chains, zero-value transfers and unrecoverable keys. Windows launcher fixed.
+          gh release create "$TAG" --target "$GITHUB_SHA" "privateflow-$TAG.zip" --title "PrivateFlow $TAG" --notes "Fixes fund-loss bugs: fake deposit addresses for unsupported chains, zero-value transfers and unrecoverable keys. Windows launcher fixed.
 
           Needs Python 3.10+. Unzip, then: Windows run.bat, Linux/macOS ./run.sh. Open http://127.0.0.1:8787
 
