@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PrivateFlow</title>
+  <path d="M112 400H196C256 400 256 336 256 256S256 112 316 112H400" fill="none" stroke="#7c5cff" stroke-width="42" stroke-linecap="round"/>
+  <circle cx="112" cy="400" r="54" fill="#7c5cff"/>
+  <circle cx="400" cy="112" r="54" fill="#7c5cff"/>
+  <circle cx="256" cy="256" r="46" fill="#22c7a9"/>
+</svg>

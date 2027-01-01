@@ -6,10 +6,18 @@ AppPublisher=xilya0x
 DefaultDirName={autopf}\PrivateFlow
 PrivilegesRequired=lowest
 OutputDir=..\out
-OutputBaseFilename=PrivateFlow-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=PrivateFlow-{#AppVersion}-windows-{#Arch}-setup
 Compression=lzma2
 SolidCompression=yes
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+SetupIconFile=icon.ico
+UninstallDisplayIcon={app}\PrivateFlow.exe
 
 [Files]
 Source: "..\dist\PrivateFlow\*"; DestDir: "{app}"; Flags: recursesubdirs

@@ -8,9 +8,9 @@ on:
       version:
         description: Release tag
         required: true
-        default: v5.14.0
+        default: v5.15.0
 env:
-  TAG: ${{ github.event.inputs.version || (github.ref_type == 'tag' && github.ref_name) || 'v5.14.0' }}
+  TAG: ${{ github.event.inputs.version || (github.ref_type == 'tag' && github.ref_name) || 'v5.15.0' }}
 permissions:
   contents: read
 jobs:
@@ -18,16 +18,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - run: pip install -r backend/requirements.txt pyinstaller
       - if: runner.os == 'Windows'
-        run: choco install innosetup -y --no-progress
+        run: choco install innosetup -y --no-progress --force
       - name: Build and start the packaged app
         shell: bash
         run: |
@@ -35,7 +36,7 @@ jobs:
           $run packaging/build.sh "${TAG#v}"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ runner.os }}
+          name: ${{ matrix.os }}
           path: out/*
           if-no-files-found: error
   publish:
@@ -56,7 +57,7 @@ jobs:
         run: |
           git archive --format=zip --prefix="privateflow-$TAG/" -o "out/privateflow-$TAG-source.zip" HEAD
           (cd out && sha256sum * > SHA256SUMS)
-          gh release create "$TAG" --target "$GITHUB_SHA" out/* --title "PrivateFlow $TAG" --notes "Installers: Windows setup.exe, macOS dmg (Apple Silicon), Linux deb or portable tar.gz.
+          gh release create "$TAG" --target "$GITHUB_SHA" out/* --title "PrivateFlow $TAG" --notes "Installers: Windows setup.exe (x64 or arm64), macOS dmg (arm64 = Apple Silicon, x64 = Intel), Linux deb or portable tar.gz (x64 or arm64).
 
           The builds are not code-signed: on Windows choose More info > Run anyway; on macOS right-click the app > Open.
 

@@ -47,7 +47,7 @@ FROZEN = getattr(sys, "frozen", False)
 ROOT = Path(sys._MEIPASS) / "backend" if FROZEN else Path(__file__).parent
 CONFIG_PATH = (Path.home() / ".privateflow" if FROZEN else ROOT / "config") / "settings.json"
 EXAMPLE_PATH = ROOT / "config" / "settings.example.json"
-VERSION = "5.14.0"
+VERSION = "5.15.0"
 
 
 def load_settings() -> Dict[str, Any]:

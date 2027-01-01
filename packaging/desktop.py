@@ -54,6 +54,9 @@ def main() -> int:
     root = tk.Tk()
     root.title("PrivateFlow")
     root.resizable(False, False)
+    icon = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "icon.png")
+    if os.path.isfile(icon):
+        root.iconphoto(True, tk.PhotoImage(file=icon).subsample(4))
     text = f"Running at {URL}\nClose this window to stop it." if ok else "Could not start. Is port 8787 in use?"
     tk.Label(root, text=text, padx=30, pady=16).pack()
     if ok:
