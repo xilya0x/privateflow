@@ -18,15 +18,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
-      - run: pip install -r backend/requirements.txt pyinstaller
+      # newest cryptography with a ready-made wheel; building it from source breaks the bundle on Intel Macs
+      - run: pip install --only-binary=cryptography -r backend/requirements.txt pyinstaller
       - if: runner.os == 'Windows'
         run: choco install innosetup -y --no-progress --force
       - name: Build and start the packaged app
@@ -39,8 +39,25 @@ jobs:
           name: ${{ matrix.os }}
           path: out/*
           if-no-files-found: error
-  publish:
+  # some dependencies have no ARM Windows build, so Windows on ARM runs the x64 installer
+  verify-windows-arm:
     needs: build
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-latest
+          path: out
+      - name: Install and start on ARM
+        shell: pwsh
+        run: |
+          $setup = (Get-Item out\*setup.exe).FullName
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=C:\pf' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          $app = Start-Process C:\pf\PrivateFlow.exe -ArgumentList '--smoke' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "app exit code $($app.ExitCode)" }
+  publish:
+    needs: [build, verify-windows-arm]
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
@@ -57,7 +74,7 @@ jobs:
         run: |
           git archive --format=zip --prefix="privateflow-$TAG/" -o "out/privateflow-$TAG-source.zip" HEAD
           (cd out && sha256sum * > SHA256SUMS)
-          gh release create "$TAG" --target "$GITHUB_SHA" out/* --title "PrivateFlow $TAG" --notes "Installers: Windows setup.exe (x64 or arm64), macOS dmg (arm64 = Apple Silicon, x64 = Intel), Linux deb or portable tar.gz (x64 or arm64).
+          gh release create "$TAG" --target "$GITHUB_SHA" out/* --title "PrivateFlow $TAG" --notes "Installers: Windows setup.exe (also runs on Windows 11 ARM), macOS dmg (arm64 = Apple Silicon, x64 = Intel), Linux deb or portable tar.gz (x64 or arm64).
 
           The builds are not code-signed: on Windows choose More info > Run anyway; on macOS right-click the app > Open.
 
